@@ -1,0 +1,611 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { supabase } from '@/lib/supabase';
+import { menuData } from '@/data/menu';
+
+const TIME_SLOTS = ['1:30 PM', '2:00 PM', '2:30 PM', '3:00 PM', '3:30 PM', '4:30 PM', '6:00 PM', '7:15 PM'];
+const GUEST_OPTIONS = ['2', '3', '4', '6', '8', '10+'];
+const ETA_OPTIONS = ['En 15 min', 'En 25 min', 'En 40 min'];
+
+export default function HomePage() {
+  const [activeCategory, setActiveCategory] = useState<string>('pibes');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [isOpenNow, setIsOpenNow] = useState(false);
+
+  const [modalOpen, setModalOpen] = useState(false);
+  const [bookingMode, setBookingMode] = useState<'reserve' | 'express'>('reserve');
+  const [guests, setGuests] = useState(2);
+  const [isCustomGuests, setIsCustomGuests] = useState(false);
+  const [dateISO, setDateISO] = useState('');
+  const [selectedTime, setSelectedTime] = useState('2:00 PM');
+  const [eta, setEta] = useState('En 15 min');
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [notes, setNotes] = useState('');
+
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+  const [confirmedData, setConfirmedData] = useState<{
+    folio: string;
+    name: string;
+    guests: number;
+    whenText: string;
+    waUrl: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const now = new Date();
+    const min = now.getHours() * 60 + now.getMinutes();
+    setIsOpenNow(min >= 13 * 60 && min < 20 * 60);
+    setDateISO(now.toISOString().split('T')[0]);
+  }, []);
+
+  const currentItems = searchQuery.trim()
+    ? Object.values(menuData)
+        .flatMap((c) => c.items)
+        .filter(
+          (i) =>
+            i.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+            i.desc.toLowerCase().includes(searchQuery.toLowerCase())
+        )
+    : menuData[activeCategory].items;
+
+  function openModal(mode: 'reserve' | 'express' = 'reserve') {
+    setBookingMode(mode);
+    setConfirmedData(null);
+    setSubmitError('');
+    setModalOpen(true);
+  }
+
+  function selectQuickDate(which: 'today' | 'tomorrow') {
+    const d = new Date();
+    if (which === 'tomorrow') d.setDate(d.getDate() + 1);
+    setDateISO(d.toISOString().split('T')[0]);
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setSubmitting(true);
+    setSubmitError('');
+
+    const folio = `PIBE-${Math.floor(1000 + Math.random() * 9000)}`;
+    const date_text = bookingMode === 'reserve' ? dateISO : 'Hoy (Express)';
+    const time_text = bookingMode === 'reserve' ? selectedTime : eta;
+    const whenText = `${date_text} • ${time_text}`;
+
+    const { error } = await supabase.from('reservations').insert({
+      folio,
+      name: name.trim(),
+      phone: phone.trim(),
+      guests,
+      mode: bookingMode,
+      date_text,
+      time_text,
+      notes: notes.trim() || null,
+      status: 'pendiente',
+    });
+
+    setSubmitting(false);
+
+    if (error) {
+      setSubmitError('No se pudo registrar la reserva. Intenta de nuevo o llámanos al 55 8926 0643.');
+      return;
+    }
+
+    const waMsg = `Hola *El Asadero del Pibe*, quiero confirmar disponibilidad para mi reserva (${folio}):\n• Nombre: ${name.trim()}\n• Teléfono: ${phone.trim()}\n• Personas: ${guests}\n• Cuándo: ${whenText}${notes.trim() ? `\n• Nota: ${notes.trim()}` : ''}`;
+    const waUrl = `https://wa.me/525589260643?text=${encodeURIComponent(waMsg)}`;
+
+    setConfirmedData({
+      folio,
+      name: name.trim(),
+      guests,
+      whenText,
+      waUrl,
+    });
+  }
+
+  return (
+    <div className="min-h-screen bg-[#0B0A09] text-[#F6F1E8] font-sans antialiased">
+      <header className="fixed top-0 left-0 right-0 z-40 bg-[#0B0A09]/92 backdrop-blur-md border-b border-[#C5A059]/15">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between">
+          <a href="#inicio" className="flex items-center gap-3 min-w-0">
+            <img
+              src="/img/logo.jpeg"
+              alt="Logo El Asadero del Pibe"
+              className="w-10 h-10 sm:w-11 sm:h-11 rounded-lg object-cover border border-[#C5A059]/45 shrink-0 bg-[#F5F0E6]"
+            />
+            <div className="truncate">
+              <span className="font-serif text-lg sm:text-xl font-bold tracking-wide text-[#F6F1E8] block leading-none">
+                El Asadero del Pibe
+              </span>
+              <span className="text-[10px] uppercase tracking-[0.26em] text-[#C5A059] font-medium block mt-1">
+                Parrillada Argentina
+              </span>
+            </div>
+          </a>
+
+          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-[#C2B9AC]">
+            <a href="#casa" className="hover:text-[#F6F1E8] transition-colors">La Casa</a>
+            <a href="#menu" className="hover:text-[#F6F1E8] transition-colors">La Carta</a>
+            <a href="#ubicacion" className="hover:text-[#F6F1E8] transition-colors">Ubicación</a>
+            <button
+              type="button"
+              onClick={() => openModal('reserve')}
+              className="px-5 py-2.5 bg-[#1B4332] hover:bg-[#245741] text-[#F6F1E8] text-xs uppercase font-semibold rounded border border-[#C5A059]/35 cursor-pointer"
+            >
+              Reservar Mesa
+            </button>
+          </nav>
+
+          <button
+            type="button"
+            onClick={() => openModal('reserve')}
+            className="md:hidden px-3.5 py-2 bg-[#1B4332] text-[#F6F1E8] text-[11px] uppercase font-semibold rounded border border-[#C5A059]/30"
+          >
+            Reservar
+          </button>
+        </div>
+      </header>
+
+      <section
+        id="inicio"
+        className="pt-28 pb-16 sm:pt-36 sm:pb-24 px-4 sm:px-6 lg:px-8 border-b border-[#C5A059]/15"
+        style={{
+          backgroundImage:
+            'radial-gradient(ellipse at 70% 35%, rgba(27, 67, 50, 0.16), transparent 55%), linear-gradient(to bottom, rgba(11, 10, 9, 0.80) 0%, rgba(11, 10, 9, 0.94) 70%, rgba(11, 10, 9, 1) 100%), url("https://images.unsplash.com/photo-1555939594-58d7cb561ad1?auto=format&fit=crop&w=1920&q=85")',
+          backgroundSize: 'cover',
+          backgroundPosition: 'center',
+        }}
+      >
+        <div className="max-w-5xl mx-auto grid lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+          <div className="lg:col-span-7 text-center lg:text-left">
+            <div className="inline-flex flex-wrap items-center justify-center lg:justify-start gap-2.5 text-[11px] uppercase tracking-[0.22em] text-[#C5A059] font-medium mb-4">
+              <span>Est. 1996</span>
+              <span className="w-1 h-1 rounded-full bg-[#C5A059]/60" />
+              <span>No tenemos sucursales</span>
+              <span className="w-1 h-1 rounded-full bg-[#C5A059]/60" />
+              <span className="inline-flex items-center gap-1.5 text-[#F6F1E8]/90">
+                <span className={`w-1.5 h-1.5 rounded-full ${isOpenNow ? 'bg-emerald-400 animate-pulse' : 'bg-[#C5A059]'}`} />
+                {isOpenNow ? 'Abierto ahora' : 'Abre 1:00 PM'}
+              </span>
+            </div>
+
+            <h1 className="font-serif text-4xl sm:text-6xl font-semibold text-[#F6F1E8] tracking-tight leading-[1.05]">
+              Sabor, atención <br className="hidden sm:block" />
+              <span className="italic font-normal text-[#E2C589]">y buen corte al carbón.</span>
+            </h1>
+
+            <p className="mt-4 sm:mt-6 text-[#C2B9AC] text-sm sm:text-base leading-relaxed max-w-lg mx-auto lg:mx-0">
+              Tres décadas honrando la parrilla argentina clásica en la Ciudad de México. Cortes{' '}
+              <span className="text-[#F6F1E8] font-medium">Certified Angus Beef®</span>, empanadas recién horneadas y mesa familiar.
+            </p>
+
+            <div className="mt-7 sm:mt-9 grid grid-cols-2 sm:flex gap-3.5 justify-center lg:justify-start">
+              <button
+                type="button"
+                onClick={() => openModal('reserve')}
+                className="px-6 py-3.5 bg-[#1B4332] hover:bg-[#245741] text-[#F6F1E8] text-xs sm:text-sm uppercase font-semibold rounded border border-[#C5A059]/35 shadow-lg cursor-pointer"
+              >
+                Reservar Mesa
+              </button>
+              <a
+                href="#menu"
+                className="px-6 py-3.5 bg-[#1A1512]/90 hover:bg-[#251D17] text-[#F6F1E8] text-xs sm:text-sm uppercase font-semibold rounded border border-[#C5A059]/30 text-center"
+              >
+                Ver Carta
+              </a>
+            </div>
+          </div>
+
+          <div className="lg:col-span-5">
+            <div className="rounded-xl border border-[#C5A059]/30 p-2 bg-[#1A1512]/80 shadow-2xl max-w-sm mx-auto">
+              <div className="rounded-lg border border-[#C5A059]/15 px-6 py-7 flex flex-col items-center text-center">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-[#C5A059]">Calidad Certificada</p>
+                <p className="font-serif text-2xl font-semibold text-[#F6F1E8] mt-2">
+                  Certified Angus Beef<sup className="text-xs text-[#C5A059]">®</sup>
+                </p>
+                <p className="font-serif italic text-[#E2C589] text-sm mt-1">No tenemos sucursales</p>
+                <div className="w-full border-t border-[#C5A059]/20 mt-5 pt-4 flex items-center justify-between text-xs text-[#C2B9AC]">
+                  <span>Lun – Dom • 1:00 a 8:00 PM</span>
+                  <a href="tel:5589260643" className="text-[#E2C589] font-semibold hover:text-[#F6F1E8]">
+                    55 8926 0643
+                  </a>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="casa" className="py-16 sm:py-20 px-4 sm:px-6 lg:px-8 border-b border-[#C5A059]/15 bg-[#12100E]">
+        <div className="max-w-5xl mx-auto grid md:grid-cols-12 gap-8 items-center">
+          <div className="md:col-span-5">
+            <div className="rounded-xl overflow-hidden border border-[#C5A059]/25 p-1.5 bg-[#1A1512] shadow-xl relative">
+              <img
+                src="/img/dish_ribeye.jpeg"
+                alt="Corte al carbón"
+                className="w-full h-64 sm:h-72 object-cover rounded-lg"
+              />
+              <div className="absolute bottom-3 left-3 bg-black/75 px-3 py-1.5 rounded-md border border-[#C5A059]/30 text-xs font-semibold text-[#F6F1E8]">
+                Nuestra Parrilla al Carbón
+              </div>
+            </div>
+          </div>
+          <div className="md:col-span-7 space-y-6">
+            <div>
+              <span className="text-[11px] uppercase tracking-[0.26em] text-[#C5A059] font-semibold">La Casa</span>
+              <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#F6F1E8] mt-1.5">La esquina de siempre</h2>
+            </div>
+            <p className="text-[#C2B9AC] text-sm sm:text-base leading-relaxed">
+              Desde 1996 mantenemos intacto el oficio del asador clásico: fuego de carbón natural, cortes seleccionados de origen y una mesa sin prisas.
+            </p>
+            <div className="grid grid-cols-3 gap-3 pt-2 border-t border-[#C5A059]/15">
+              <div className="bg-[#1A1512]/70 border border-[#C5A059]/15 rounded-xl p-3.5 text-center">
+                <p className="font-serif text-xl sm:text-2xl font-bold text-[#E2C589]">1996</p>
+                <p className="text-[10px] sm:text-[11px] uppercase tracking-wider text-[#C2B9AC] mt-1">Tradición</p>
+              </div>
+              <div className="bg-[#1A1512]/70 border border-[#C5A059]/15 rounded-xl p-3.5 text-center">
+                <p className="font-serif text-xl sm:text-2xl font-bold text-[#E2C589]">CAB®</p>
+                <p className="text-[10px] sm:text-[11px] uppercase tracking-wider text-[#C2B9AC] mt-1">Carbón Natural</p>
+              </div>
+              <div className="bg-[#1A1512]/70 border border-[#C5A059]/15 rounded-xl p-3.5 text-center">
+                <p className="font-serif text-xl sm:text-2xl font-bold text-[#E2C589]">1</p>
+                <p className="text-[10px] sm:text-[11px] uppercase tracking-wider text-[#C2B9AC] mt-1">Sola Sede</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="menu" className="py-16 sm:py-20 px-4 sm:px-6 lg:px-8 border-b border-[#C5A059]/15 bg-[#0B0A09]">
+        <div className="max-w-5xl mx-auto">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-7">
+            <div>
+              <span className="text-[11px] uppercase tracking-[0.26em] text-[#C5A059] font-semibold">Gastronomía</span>
+              <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#F6F1E8] mt-1">La Carta</h2>
+            </div>
+            <input
+              type="text"
+              placeholder="Buscar corte, entrada o vino..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full sm:w-72 bg-[#1A1512] border border-[#C5A059]/25 rounded-lg px-4 py-2.5 text-sm text-[#F6F1E8] placeholder-[#C2B9AC]/50 focus:outline-none focus:border-[#C5A059]"
+            />
+          </div>
+
+          {!searchQuery.trim() && (
+            <>
+              <div className="flex overflow-x-auto gap-2 pb-4 mb-5 border-b border-[#C5A059]/15">
+                {Object.entries(menuData).map(([key, cat]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setActiveCategory(key)}
+                    className={`px-4 py-2 rounded text-xs uppercase whitespace-nowrap shrink-0 border cursor-pointer ${
+                      activeCategory === key
+                        ? 'bg-[#1B4332] text-[#F6F1E8] font-semibold border-[#C5A059]/40'
+                        : 'bg-[#1A1512] text-[#C2B9AC] font-medium border-white/10'
+                    }`}
+                  >
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
+              <div className="mb-6 bg-[#1A1512]/90 border-l-2 border-[#C5A059] rounded-r-lg px-4 py-3 text-xs sm:text-sm text-[#C2B9AC]">
+                {menuData[activeCategory].banner}
+              </div>
+            </>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {currentItems.map((item) => (
+              <div
+                key={item.name}
+                className="bg-[#1A1512]/60 border border-[#C5A059]/15 rounded-xl p-4 flex gap-4 items-center"
+              >
+                {item.img && (
+                  <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-lg overflow-hidden shrink-0 border border-[#C5A059]/20 bg-[#12100E]">
+                    <img src={item.img} alt={item.name} className="w-full h-full object-cover" loading="lazy" />
+                  </div>
+                )}
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-start justify-between gap-2">
+                    <h3 className="font-serif text-[#F6F1E8] font-semibold text-base sm:text-lg leading-tight">
+                      {item.name}
+                      {item.cab && (
+                        <span className="ml-1.5 text-[8px] uppercase px-1.5 py-0.5 rounded bg-[#C5A059]/15 text-[#E2C589] border border-[#C5A059]/30 font-sans font-bold">
+                          CAB®
+                        </span>
+                      )}
+                    </h3>
+                    <span className="font-serif text-sm sm:text-base font-bold text-[#E2C589] shrink-0">{item.price}</span>
+                  </div>
+                  <p className="text-[#C2B9AC]/85 text-xs mt-1.5 line-clamp-2">{item.desc}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section id="ubicacion" className="py-16 sm:py-20 px-4 sm:px-6 lg:px-8 bg-[#12100E]">
+        <div className="max-w-5xl mx-auto grid lg:grid-cols-12 gap-8 items-center">
+          <div className="lg:col-span-5 space-y-5">
+            <div>
+              <span className="text-[11px] uppercase tracking-[0.26em] text-[#C5A059] font-semibold">Ubicación</span>
+              <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#F6F1E8] mt-1">Te esperamos</h2>
+              <p className="font-serif italic text-[#E2C589] text-sm mt-1">Única ubicación — no tenemos sucursales.</p>
+            </div>
+            <p className="text-[#F6F1E8] text-base">Av. Ejército Nacional 149, Verónica Anzúres, Miguel Hidalgo, 11300 CDMX</p>
+            <p className="text-[#C2B9AC] text-sm">
+              Lunes a Domingo: 1:00 PM – 8:00 PM • Tel: <span className="text-[#F6F1E8] font-semibold">55 8926 0643</span>
+            </p>
+            <div className="flex gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => openModal('reserve')}
+                className="flex-1 py-3 bg-[#1B4332] hover:bg-[#245741] text-[#F6F1E8] text-xs uppercase font-semibold rounded-lg border border-[#C5A059]/35 cursor-pointer"
+              >
+                Reservar Mesa
+              </button>
+              <a
+                href="tel:5589260643"
+                className="flex-1 py-3 bg-[#1A1512] hover:bg-[#251D17] text-[#F6F1E8] text-xs uppercase font-semibold rounded-lg border border-white/15 text-center"
+              >
+                Llamar
+              </a>
+            </div>
+          </div>
+          <div className="lg:col-span-7 min-h-[260px] rounded-xl overflow-hidden border border-[#C5A059]/25 p-1 bg-[#1A1512]">
+            <iframe
+              title="Mapa El Asadero del Pibe"
+              src="https://www.google.com/maps?q=Av.+Ej%C3%A9rcito+Nacional+149,+Ver%C3%B3nica+Anz%C3%BAres,+11300+Ciudad+de+M%C3%A9xico,+CDMX&output=embed"
+              className="w-full h-full min-h-[260px] rounded-lg border-0 opacity-90"
+              loading="lazy"
+            />
+          </div>
+        </div>
+      </section>
+
+      <footer className="bg-[#0B0A09] border-t border-[#C5A059]/15 pt-8 pb-24 md:py-8 px-4 sm:px-6 lg:px-8">
+        <div className="max-w-5xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#C2B9AC] text-center">
+          <div className="flex items-center gap-2.5">
+            <img
+              src="/img/logo.jpeg"
+              alt="Logo El Asadero del Pibe"
+              className="w-7 h-7 rounded object-cover border border-[#C5A059]/30"
+            />
+            <span>
+              <strong className="font-serif text-sm text-[#F6F1E8]">El Asadero del Pibe</strong> • Desde 1996 •{' '}
+              <span className="text-[#E2C589]">No tenemos sucursales</span>
+            </span>
+          </div>
+          <Link href="/admin" className="text-[#C5A059]/80 hover:text-[#E2C589] underline underline-offset-4">
+            Acceso Encargados
+          </Link>
+        </div>
+      </footer>
+
+      <div className="fixed bottom-0 left-0 right-0 z-30 md:hidden bg-[#0B0A09]/95 backdrop-blur-md border-t border-[#C5A059]/25 px-3 py-2.5">
+        <div className="grid grid-cols-3 gap-2 max-w-md mx-auto">
+          <button
+            type="button"
+            onClick={() => openModal('reserve')}
+            className="py-2.5 rounded-lg bg-[#1B4332] text-[#F6F1E8] border border-[#C5A059]/35 text-xs font-semibold"
+          >
+            Reservar
+          </button>
+          <a href="tel:5589260643" className="py-2.5 rounded-lg bg-[#1A1512] border border-white/10 text-[#F6F1E8] text-xs font-semibold text-center">
+            Llamar
+          </a>
+          <a
+            href="https://maps.google.com/?q=Av.+Ej%C3%A9rcito+Nacional+149,+Ver%C3%B3nica+Anz%C3%BAres,+11300+CDMX"
+            target="_blank"
+            className="py-2.5 rounded-lg bg-[#1A1512] border border-white/10 text-[#F6F1E8] text-xs font-semibold text-center"
+          >
+            Cómo llegar
+          </a>
+        </div>
+      </div>
+
+      {modalOpen && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4">
+          <div onClick={() => setModalOpen(false)} className="fixed inset-0 bg-black/85 backdrop-blur-sm" />
+          <div className="relative z-10 w-full sm:max-w-lg bg-[#1A1512] border-t sm:border border-[#C5A059]/30 rounded-t-2xl sm:rounded-2xl shadow-2xl max-h-[92vh] flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#C5A059]/15 bg-[#12100E] flex items-start justify-between">
+              <div>
+                <span className="text-[10px] uppercase tracking-[0.24em] text-[#C5A059] font-semibold">Solicitud de Mesa</span>
+                <h3 className="font-serif text-2xl font-semibold text-[#F6F1E8] mt-0.5">Reservar en El Pibe</h3>
+              </div>
+              <button type="button" onClick={() => setModalOpen(false)} className="w-8 h-8 rounded-full bg-white/5 text-[#C2B9AC] hover:text-[#F6F1E8] cursor-pointer">
+                ✕
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-5 space-y-4">
+              {!confirmedData ? (
+                <form onSubmit={handleSubmit} className="space-y-4">
+                  <div className="grid grid-cols-2 gap-2 bg-[#0B0A09] p-1 rounded-xl border border-[#C5A059]/20">
+                    <button
+                      type="button"
+                      onClick={() => setBookingMode('reserve')}
+                      className={`py-2 rounded-lg text-xs cursor-pointer ${
+                        bookingMode === 'reserve' ? 'bg-[#1B4332] text-[#F6F1E8] font-semibold border border-[#C5A059]/35' : 'text-[#C2B9AC]'
+                      }`}
+                    >
+                      Programar Mesa
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBookingMode('express')}
+                      className={`py-2 rounded-lg text-xs cursor-pointer ${
+                        bookingMode === 'express' ? 'bg-[#1B4332] text-[#F6F1E8] font-semibold border border-[#C5A059]/35' : 'text-[#C2B9AC]'
+                      }`}
+                    >
+                      Voy en camino (Hoy)
+                    </button>
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between mb-1.5">
+                      <label className="text-[11px] uppercase text-[#C2B9AC] font-semibold">Comensales</label>
+                      <span className="text-xs font-semibold text-[#E2C589]">{guests} personas</span>
+                    </div>
+                    <div className="grid grid-cols-6 gap-1.5">
+                      {GUEST_OPTIONS.map((opt) => {
+                        const selected = opt === '10+' ? isCustomGuests : !isCustomGuests && String(guests) === opt;
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() => {
+                              if (opt === '10+') {
+                                setIsCustomGuests(true);
+                                setGuests((g) => (g < 10 ? 10 : g));
+                              } else {
+                                setIsCustomGuests(false);
+                                setGuests(parseInt(opt, 10));
+                              }
+                            }}
+                            className={`py-2 rounded-lg text-sm cursor-pointer border ${
+                              selected ? 'bg-[#1B4332] text-[#F6F1E8] font-semibold border-[#C5A059]/40' : 'bg-[#0B0A09] text-[#C2B9AC] border-white/10'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {isCustomGuests && (
+                      <input
+                        type="number"
+                        min={10}
+                        max={60}
+                        value={guests}
+                        onChange={(e) => setGuests(Math.max(10, parseInt(e.target.value || '10', 10)))}
+                        className="mt-2 w-full bg-[#0B0A09] border border-[#C5A059]/25 rounded-lg px-3 py-2 text-sm text-[#F6F1E8]"
+                      />
+                    )}
+                  </div>
+
+                  {bookingMode === 'reserve' ? (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-3 gap-2">
+                        <button type="button" onClick={() => selectQuickDate('today')} className="py-2 rounded-lg text-xs bg-[#1B4332] text-[#F6F1E8] font-semibold border border-[#C5A059]/40 cursor-pointer">
+                          Hoy
+                        </button>
+                        <button type="button" onClick={() => selectQuickDate('tomorrow')} className="py-2 rounded-lg text-xs bg-[#0B0A09] text-[#C2B9AC] border border-white/10 cursor-pointer">
+                          Mañana
+                        </button>
+                        <input
+                          type="date"
+                          value={dateISO}
+                          onChange={(e) => setDateISO(e.target.value)}
+                          className="bg-[#0B0A09] border border-white/15 rounded-lg px-2 py-2 text-xs text-[#F6F1E8]"
+                        />
+                      </div>
+                      <div className="grid grid-cols-4 gap-2">
+                        {TIME_SLOTS.map((slot) => (
+                          <button
+                            key={slot}
+                            type="button"
+                            onClick={() => setSelectedTime(slot)}
+                            className={`py-2 rounded-lg text-xs cursor-pointer border ${
+                              selectedTime === slot ? 'bg-[#1B4332] text-[#F6F1E8] font-semibold border-[#C5A059]/40' : 'bg-[#0B0A09] text-[#C2B9AC] border-white/10'
+                            }`}
+                          >
+                            {slot}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-3 gap-2">
+                      {ETA_OPTIONS.map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => setEta(opt)}
+                          className={`py-2.5 rounded-lg text-xs cursor-pointer border ${
+                            eta === opt ? 'bg-[#1B4332] text-[#F6F1E8] font-semibold border-[#C5A059]/40' : 'bg-[#0B0A09] text-[#C2B9AC] border-white/10'
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="grid sm:grid-cols-2 gap-2.5">
+                    <input
+                      type="text"
+                      required
+                      placeholder="A nombre de (Ej. Carlos Mendoza)"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      className="w-full bg-[#0B0A09] border border-[#C5A059]/25 rounded-lg px-3 py-2.5 text-sm text-[#F6F1E8]"
+                    />
+                    <input
+                      type="tel"
+                      required
+                      placeholder="WhatsApp / Teléfono"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      className="w-full bg-[#0B0A09] border border-[#C5A059]/25 rounded-lg px-3 py-2.5 text-sm text-[#F6F1E8]"
+                    />
+                  </div>
+
+                  <input
+                    type="text"
+                    placeholder="Ocasión o detalle opcional (ej. cumpleaños, silla bebé)"
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    className="w-full bg-[#0B0A09] border border-white/10 rounded-lg px-3 py-2.5 text-sm text-[#F6F1E8]"
+                  />
+
+                  {submitError && <p className="text-xs text-red-400">{submitError}</p>}
+
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="w-full py-3.5 bg-[#1B4332] hover:bg-[#245741] disabled:opacity-60 text-[#F6F1E8] text-xs uppercase font-semibold rounded-xl border border-[#C5A059]/35 shadow-lg cursor-pointer"
+                  >
+                    {submitting ? 'Guardando solicitud...' : 'Registrar Solicitud y Confirmar por WhatsApp'}
+                  </button>
+                </form>
+              ) : (
+                <div className="space-y-4">
+                  <div className="bg-[#0B0A09] border border-[#C5A059]/35 rounded-xl p-4 space-y-2.5">
+                    <div className="flex items-center justify-between border-b border-[#C5A059]/15 pb-2">
+                      <div>
+                        <span className="text-[10px] uppercase tracking-widest text-[#C5A059] font-semibold">Folio Registrado</span>
+                        <p className="font-serif text-xl font-bold text-[#F6F1E8]">#{confirmedData.folio}</p>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-300 text-[11px] font-semibold">
+                        Pendiente
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#C2B9AC]">
+                      <strong className="text-[#F6F1E8]">{confirmedData.name}</strong> • {confirmedData.guests} personas • {confirmedData.whenText}
+                    </p>
+                    <p className="text-[11px] text-[#74A18A]">✓ Guardada en el sistema de El Asadero del Pibe.</p>
+                  </div>
+
+                  <a
+                    href={confirmedData.waUrl}
+                    target="_blank"
+                    className="flex items-center justify-center gap-2 w-full py-3.5 bg-[#1B4332] hover:bg-[#245741] text-[#F6F1E8] text-xs uppercase font-semibold rounded-xl border border-[#C5A059]/35 shadow-lg"
+                  >
+                    <span>Enviar por WhatsApp al Asadero</span> <span>↗</span>
+                  </a>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
