@@ -43,7 +43,11 @@ function formatDateText(dateISO: string): string {
 
 function isTodayReservation(dateText: string, todayReadable: string, todayISO: string): boolean {
   const lower = (dateText || '').toLowerCase();
-  return lower.includes('hoy') || dateText === todayReadable || dateText === todayISO;
+  return (
+    lower.includes('hoy') ||
+    (todayReadable !== '' && dateText === todayReadable) ||
+    (todayISO !== '' && dateText === todayISO)
+  );
 }
 
 function cleanPhoneForWA(phone: string): string {
@@ -72,15 +76,22 @@ export default function AdminPage() {
   const [newName, setNewName] = useState('');
   const [newPhone, setNewPhone] = useState('');
   const [newGuests, setNewGuests] = useState(2);
-  const [newDateISO, setNewDateISO] = useState(getTodayISO());
+  const [newDateISO, setNewDateISO] = useState('');
   const [newTime, setNewTime] = useState('2:00 PM');
   const [newStatus, setNewStatus] = useState<Reservation['status']>('confirmada');
   const [newNotes, setNewNotes] = useState('');
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
 
-  const todayISO = useMemo(() => getTodayISO(), []);
-  const todayReadable = useMemo(() => getTodayReadable(), []);
+  const [todayISO, setTodayISO] = useState('');
+  const [todayReadable, setTodayReadable] = useState('');
+
+  useEffect(() => {
+    const tISO = getTodayISO();
+    setTodayISO(tISO);
+    setNewDateISO(tISO);
+    setTodayReadable(getTodayReadable());
+  }, []);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
