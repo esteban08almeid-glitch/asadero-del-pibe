@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
-import { menuData } from '@/data/menu';
+import { menuData, type MenuItem } from '@/data/menu';
 
 const TIME_SLOTS = ['1:30 PM', '2:00 PM', '2:30 PM', '3:00 PM', '3:30 PM', '4:30 PM', '6:00 PM', '7:15 PM'];
 const GUEST_OPTIONS = ['2', '3', '4', '6', '8', '10+'];
@@ -14,6 +14,26 @@ const MONTH_NAMES = [
   'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
 ];
 const WEEKDAYS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
+
+// Busca sin importar acentos ni mayúsculas ("salmon" encuentra "Salmón")
+function normalizeText(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+// Junta los platillos por subgrupo (Tequila, Ron, Postres...) respetando el orden de la carta
+function groupItems(items: MenuItem[]): Array<{ title: string; items: MenuItem[] }> {
+  const groups: Array<{ title: string; items: MenuItem[] }> = [];
+  for (const item of items) {
+    const title = item.group ?? '';
+    const existing = groups.find((g) => g.title === title);
+    if (existing) existing.items.push(item);
+    else groups.push({ title, items: [item] });
+  }
+  return groups;
+}
 
 const OPEN_MIN = 13 * 60; // 1:00 PM
 const CLOSE_MIN = 20 * 60; // 8:00 PM
@@ -111,15 +131,38 @@ export default function HomePage() {
     setViewMonth(m - 1);
   }, []);
 
-  const currentItems = searchQuery.trim()
-    ? Object.values(menuData)
-        .flatMap((c) => c.items)
-        .filter(
-          (i) =>
-            i.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-            i.desc.toLowerCase().includes(searchQuery.toLowerCase())
-        )
-    : menuData[activeCategory].items;
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const query = normalizeText(searchQuery.trim());
+  const menuGroups = query
+    ? [
+        {
+          title: '',
+          items: Object.values(menuData)
+            .flatMap((c) => c.items)
+            .filter((i) => normalizeText(`${i.name} ${i.desc} ${i.group ?? ''}`).includes(query)),
+        },
+      ]
+    : groupItems(menuData[activeCategory].items);
+  const noResults = menuGroups.every((g) => g.items.length === 0);
+
+  function selectCategory(key: string, button: HTMLButtonElement) {
+    setActiveCategory(key);
+    // Centra la pestaña elegida
+    const tabs = tabsRef.current;
+    if (tabs) {
+      tabs.scrollTo({
+        left: button.offsetLeft - (tabs.clientWidth - button.offsetWidth) / 2,
+        behavior: 'smooth',
+      });
+    }
+    // Si ya se había bajado en la lista, regresa al inicio de la nueva categoría
+    const list = listRef.current;
+    if (list && tabs && list.getBoundingClientRect().top < tabs.getBoundingClientRect().bottom) {
+      list.scrollIntoView({ block: 'start' });
+    }
+  }
 
   const calendarDays = useMemo(() => {
     const firstDay = new Date(viewYear, viewMonth, 1);
@@ -427,24 +470,42 @@ export default function HomePage() {
               <span className="text-[11px] uppercase tracking-[0.26em] text-[#C5A059] font-semibold">Gastronomía</span>
               <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#F6F1E8] mt-1">La Carta</h2>
             </div>
-            <input
-              type="text"
-              placeholder="Buscar corte, entrada o vino..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full sm:w-72 bg-[#1A1512] border border-[#C5A059]/25 rounded-xl px-4 py-3 text-sm text-[#F6F1E8] placeholder-[#C2B9AC]/50 focus:outline-none focus:border-[#C5A059] transition"
-            />
+            <div className="relative w-full sm:w-72">
+              <input
+                type="text"
+                aria-label="Buscar en la carta"
+                placeholder="Buscar corte, entrada o vino..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full bg-[#1A1512] border border-[#C5A059]/25 rounded-xl pl-4 pr-12 py-3 text-base sm:text-sm text-[#F6F1E8] placeholder-[#C2B9AC]/50 focus:outline-none focus:border-[#C5A059] transition"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  aria-label="Borrar búsqueda"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-0 top-0 h-full w-12 flex items-center justify-center text-[#C2B9AC] hover:text-[#F6F1E8] cursor-pointer"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
           </div>
 
-          {!searchQuery.trim() && (
-            <>
-              <div className="flex overflow-x-auto gap-2 pb-4 mb-5 border-b border-[#C5A059]/15 no-scrollbar">
+          {/* Categorías: se quedan fijas debajo del encabezado al bajar */}
+          {!query && (
+            <div className="sticky top-16 sm:top-20 z-20 -mx-4 sm:mx-0 bg-[#0B0A09]/95 backdrop-blur-lg border-b border-[#C5A059]/15">
+              <div
+                ref={tabsRef}
+                className="relative flex overflow-x-auto gap-2 px-4 sm:px-0 py-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              >
                 {Object.entries(menuData).map(([key, cat]) => (
                   <button
                     key={key}
                     type="button"
-                    onClick={() => setActiveCategory(key)}
-                    className={`px-4 py-2.5 rounded-xl text-[11px] sm:text-xs uppercase tracking-wider whitespace-nowrap shrink-0 border transition cursor-pointer ${
+                    aria-pressed={activeCategory === key}
+                    onClick={(e) => selectCategory(key, e.currentTarget)}
+                    className={`min-h-11 px-4 rounded-full text-[13px] sm:text-xs whitespace-nowrap shrink-0 border transition cursor-pointer ${
                       activeCategory === key
                         ? 'bg-[#1B4332] text-[#F6F1E8] font-semibold border-[#C5A059]/45 shadow-md'
                         : 'bg-[#1A1512] text-[#C2B9AC] font-medium border-white/10 hover:border-[#C5A059]/30'
@@ -454,38 +515,74 @@ export default function HomePage() {
                   </button>
                 ))}
               </div>
-              <div className="mb-6 bg-[#1A1512]/90 border-l-2 border-[#C5A059] rounded-r-xl px-4 py-3 text-xs sm:text-sm text-[#C2B9AC]">
-                {menuData[activeCategory].banner}
-              </div>
-            </>
+              <div className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-[#0B0A09] to-transparent sm:hidden" />
+            </div>
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 sm:gap-5">
-            {currentItems.map((item) => (
-              <div
-                key={item.name}
-                className="bg-[#1A1512]/70 hover:bg-[#1A1512] border border-[#C5A059]/15 hover:border-[#C5A059]/35 rounded-2xl p-3.5 sm:p-4 flex gap-3.5 sm:gap-4 items-center transition"
-              >
-                {item.img && (
-                  <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-xl overflow-hidden shrink-0 border border-[#C5A059]/25 bg-[#12100E]">
-                    <img src={item.img} alt={item.name} className="w-full h-full object-cover" loading="lazy" />
-                  </div>
+          <div ref={listRef} className="pt-5 scroll-mt-32 sm:scroll-mt-36">
+            {!query && (
+              <p className="mb-5 border-l-2 border-[#C5A059] pl-3.5 text-[13px] sm:text-sm leading-relaxed text-[#C2B9AC]">
+                {menuData[activeCategory].banner}
+              </p>
+            )}
+
+            {noResults && (
+              <p className="py-10 text-center text-sm text-[#C2B9AC]">
+                No encontramos “{searchQuery.trim()}” en la carta.
+              </p>
+            )}
+
+            {menuGroups.map((group) => (
+              <div key={group.title || 'todos'} className="mb-7 last:mb-0">
+                {group.title && (
+                  <h3 className="mb-1 md:mb-3 flex items-center gap-3 font-serif italic text-lg text-[#E2C589]">
+                    {group.title}
+                    <span className="h-px flex-1 bg-[#C5A059]/25" />
+                  </h3>
                 )}
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-start justify-between gap-2">
-                    <h3 className="font-serif text-[#F6F1E8] font-semibold text-base sm:text-lg leading-tight">
-                      {item.name}
-                      {item.cab && (
-                        <span className="ml-1.5 inline-block align-middle text-[8px] uppercase px-1.5 py-0.5 rounded bg-[#C5A059]/15 text-[#E2C589] border border-[#C5A059]/35 font-sans font-bold">
-                          CAB®
-                        </span>
+
+                {/* Celular: lista tipo carta, con las fotos grandes primero. Computadora: tarjetas. */}
+                <div className="flex flex-col md:grid md:grid-cols-2 md:gap-4">
+                  {group.items.map((item) => (
+                    <article
+                      key={item.name}
+                      className={`md:flex md:items-center md:gap-4 md:rounded-2xl md:border md:border-[#C5A059]/15 md:bg-[#1A1512]/70 md:p-4 md:hover:border-[#C5A059]/35 md:hover:bg-[#1A1512] md:transition ${
+                        item.img
+                          ? 'order-first md:order-none mb-3 md:mb-0 overflow-hidden rounded-2xl border border-[#C5A059]/25 bg-[#1A1512]'
+                          : 'border-b border-[#C5A059]/12 py-3.5'
+                      }`}
+                    >
+                      {item.img && (
+                        <img
+                          src={item.img}
+                          alt={item.name}
+                          loading="lazy"
+                          decoding="async"
+                          className="w-full aspect-[16/10] object-cover bg-[#12100E] md:w-24 md:h-24 md:aspect-auto md:shrink-0 md:rounded-xl md:border md:border-[#C5A059]/25"
+                        />
                       )}
-                    </h3>
-                    <span className="font-serif text-sm sm:text-base font-bold text-[#E2C589] shrink-0">{item.price}</span>
-                  </div>
-                  {item.desc && (
-                    <p className="text-[#C2B9AC]/85 text-xs mt-1.5 leading-relaxed">{item.desc}</p>
-                  )}
+                      <div className={`flex-1 min-w-0 ${item.img ? 'px-4 py-3.5 md:p-0' : ''}`}>
+                        <div className="flex items-baseline gap-2">
+                          <h4 className="font-serif font-semibold text-base sm:text-lg leading-snug text-[#F6F1E8]">
+                            {item.name}
+                            {item.cab && (
+                              <span className="ml-1.5 inline-block align-middle text-[8px] uppercase px-1.5 py-0.5 rounded bg-[#C5A059]/15 text-[#E2C589] border border-[#C5A059]/35 font-sans font-bold">
+                                CAB®
+                              </span>
+                            )}
+                          </h4>
+                          <span aria-hidden="true" className="flex-1 min-w-4 border-b border-dotted border-[#C5A059]/35 md:border-transparent" />
+                          <span className="shrink-0 font-serif text-base font-bold tabular-nums text-[#E2C589]">{item.price}</span>
+                        </div>
+                        {query && item.group && (
+                          <p className="mt-0.5 text-[11px] text-[#C5A059]">{item.group}</p>
+                        )}
+                        {item.desc && (
+                          <p className="mt-1 pr-6 md:pr-0 text-[13px] md:text-xs leading-relaxed text-[#C2B9AC]">{item.desc}</p>
+                        )}
+                      </div>
+                    </article>
+                  ))}
                 </div>
               </div>
             ))}
