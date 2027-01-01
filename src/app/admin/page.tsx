@@ -55,6 +55,17 @@ function cleanPhoneForWA(phone: string): string {
   return digits.length === 10 ? `52${digits}` : digits;
 }
 
+function buildWhatsAppText(r: Reservation): string {
+  const detalle = `#${r.folio} para ${r.guests} personas (${r.date_text} • ${r.time_text})`;
+  if (r.status === 'confirmada') {
+    return `Hola ${r.name}, de El Asadero del Pibe: tu mesa ${detalle} está confirmada.`;
+  }
+  if (r.status === 'cancelada') {
+    return `Hola ${r.name}, de El Asadero del Pibe: tu reservación ${detalle} fue cancelada. Si quieres reagendar, responde a este mensaje.`;
+  }
+  return `Hola ${r.name}, de El Asadero del Pibe: recibimos tu solicitud ${detalle}. Aún está pendiente, te avisamos en cuanto quede confirmada.`;
+}
+
 export default function AdminPage() {
   const [session, setSession] = useState<Session | null>(null);
   const [email, setEmail] = useState('');
@@ -75,7 +86,7 @@ export default function AdminPage() {
   const [newMode, setNewMode] = useState<'reserve' | 'express'>('reserve');
   const [newName, setNewName] = useState('');
   const [newPhone, setNewPhone] = useState('');
-  const [newGuests, setNewGuests] = useState(2);
+  const [newGuests, setNewGuests] = useState('2');
   const [newDateISO, setNewDateISO] = useState('');
   const [newTime, setNewTime] = useState('2:00 PM');
   const [newStatus, setNewStatus] = useState<Reservation['status']>('confirmada');
@@ -165,7 +176,7 @@ export default function AdminPage() {
       folio,
       name: newName.trim(),
       phone: newPhone.trim() || 'Sin teléfono',
-      guests: newGuests,
+      guests: parseInt(newGuests, 10),
       mode: newMode,
       date_text,
       time_text,
@@ -182,7 +193,7 @@ export default function AdminPage() {
 
     setNewName('');
     setNewPhone('');
-    setNewGuests(2);
+    setNewGuests('2');
     setNewNotes('');
     setNewOpen(false);
     fetchReservations(false);
@@ -414,9 +425,7 @@ export default function AdminPage() {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
               {filtered.map((r) => {
-                const waText = encodeURIComponent(
-                  `Hola ${r.name}, de El Asadero del Pibe: tu mesa #${r.folio} para ${r.guests} personas (${r.date_text} • ${r.time_text}) está confirmada.`
-                );
+                const waText = encodeURIComponent(buildWhatsAppText(r));
                 const hasPhone = r.phone && r.phone !== 'Sin teléfono';
                 const busy = busyId === r.id;
 
@@ -579,10 +588,11 @@ export default function AdminPage() {
                 />
                 <input
                   type="number"
+                  required
                   min={1}
                   max={60}
                   value={newGuests}
-                  onChange={(e) => setNewGuests(Math.max(1, parseInt(e.target.value || '1', 10)))}
+                  onChange={(e) => setNewGuests(e.target.value)}
                   placeholder="Personas"
                   className="w-full bg-[#0B0A09] border border-[#C5A059]/25 rounded-xl px-3.5 py-3 text-sm text-[#F6F1E8]"
                 />

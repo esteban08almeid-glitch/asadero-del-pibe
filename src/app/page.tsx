@@ -15,11 +15,48 @@ const MONTH_NAMES = [
 ];
 const WEEKDAYS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
 
-function toLocalISO(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+const OPEN_MIN = 13 * 60; // 1:00 PM
+const CLOSE_MIN = 20 * 60; // 8:00 PM
+
+// Fecha y minutos del día según la hora del restaurante (CDMX), no la del celular del cliente
+function getRestaurantNow(): { iso: string; tomorrowISO: string; min: number } {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Mexico_City',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date());
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+  const today = new Date(Date.UTC(get('year'), get('month') - 1, get('day')));
+  const tomorrow = new Date(today);
+  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+  return {
+    iso: today.toISOString().slice(0, 10),
+    tomorrowISO: tomorrow.toISOString().slice(0, 10),
+    min: get('hour') * 60 + get('minute'),
+  };
+}
+
+function slotToMinutes(slot: string): number {
+  const [time, period] = slot.split(' ');
+  const [h, m] = time.split(':').map(Number);
+  return ((h % 12) + (period === 'PM' ? 12 : 0)) * 60 + m;
+}
+
+function etaToMinutes(eta: string): number {
+  return parseInt(eta.replace(/\D/g, ''), 10);
+}
+
+function isSlotAvailable(slot: string, dateISO: string, now: { iso: string; min: number }): boolean {
+  if (dateISO !== now.iso) return dateISO > now.iso;
+  return slotToMinutes(slot) > now.min;
+}
+
+function isEtaAvailable(eta: string, min: number): boolean {
+  return min >= OPEN_MIN && min + etaToMinutes(eta) < CLOSE_MIN;
 }
 
 function formatReadableDate(iso: string): string {
@@ -37,6 +74,8 @@ export default function HomePage() {
   const [bookingMode, setBookingMode] = useState<'reserve' | 'express'>('reserve');
   const [guests, setGuests] = useState(2);
   const [isCustomGuests, setIsCustomGuests] = useState(false);
+  const [customGuests, setCustomGuests] = useState('10');
+  const [nowMin, setNowMin] = useState(0);
 
   const [todayISO, setTodayISO] = useState('');
   const [tomorrowISO, setTomorrowISO] = useState('');
@@ -61,20 +100,15 @@ export default function HomePage() {
   } | null>(null);
 
   useEffect(() => {
-    const now = new Date();
-    const min = now.getHours() * 60 + now.getMinutes();
-    setIsOpenNow(min >= 13 * 60 && min < 20 * 60);
-
-    const tISO = toLocalISO(now);
-    const tom = new Date(now);
-    tom.setDate(tom.getDate() + 1);
-    const tomISO = toLocalISO(tom);
-
-    setTodayISO(tISO);
-    setTomorrowISO(tomISO);
-    setDateISO(tISO);
-    setViewYear(now.getFullYear());
-    setViewMonth(now.getMonth());
+    const now = getRestaurantNow();
+    setIsOpenNow(now.min >= OPEN_MIN && now.min < CLOSE_MIN);
+    setNowMin(now.min);
+    setTodayISO(now.iso);
+    setTomorrowISO(now.tomorrowISO);
+    setDateISO(now.iso);
+    const [y, m] = now.iso.split('-').map(Number);
+    setViewYear(y);
+    setViewMonth(m - 1);
   }, []);
 
   const currentItems = searchQuery.trim()
@@ -132,13 +166,44 @@ export default function HomePage() {
   function selectQuickDate(which: 'today' | 'tomorrow') {
     const target = which === 'today' ? todayISO : tomorrowISO;
     if (!target) return;
-    setDateISO(target);
+    selectDate(target);
     const [y, m] = target.split('-').map(Number);
     setViewYear(y);
     setViewMonth(m - 1);
   }
 
+  // Cambia la fecha y, si la hora elegida ya pasó, toma la primera disponible
+  function selectDate(iso: string) {
+    const now = getRestaurantNow();
+    setNowMin(now.min);
+    setDateISO(iso);
+    if (!isSlotAvailable(selectedTime, iso, now)) {
+      const next = TIME_SLOTS.find((s) => isSlotAvailable(s, iso, now));
+      if (next) setSelectedTime(next);
+    }
+  }
+
+  // Actualiza la hora y elige una fecha que todavía tenga horarios
+  function refreshAvailability() {
+    const now = getRestaurantNow();
+    setTodayISO(now.iso);
+    setTomorrowISO(now.tomorrowISO);
+    setIsOpenNow(now.min >= OPEN_MIN && now.min < CLOSE_MIN);
+    const keep = TIME_SLOTS.some((s) => isSlotAvailable(s, dateISO, now));
+    const todayHasSlots = TIME_SLOTS.some((s) => isSlotAvailable(s, now.iso, now));
+    const target = keep ? dateISO : todayHasSlots ? now.iso : now.tomorrowISO;
+    selectDate(target);
+    const [y, m] = target.split('-').map(Number);
+    setViewYear(y);
+    setViewMonth(m - 1);
+    if (!isEtaAvailable(eta, now.min)) setEta(ETA_OPTIONS[0]);
+  }
+
+  const todayHasSlots = TIME_SLOTS.some((s) => slotToMinutes(s) > nowMin);
+  const expressAvailable = ETA_OPTIONS.some((o) => isEtaAvailable(o, nowMin));
+
   function openModal(mode: 'reserve' | 'express' = 'reserve') {
+    refreshAvailability();
     setBookingMode(mode);
     setConfirmedData(null);
     setSubmitError('');
@@ -147,8 +212,20 @@ export default function HomePage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setSubmitting(true);
     setSubmitError('');
+
+    // Revisa otra vez al enviar: la ventana pudo quedarse abierta un buen rato
+    const now = getRestaurantNow();
+    const stillAvailable =
+      bookingMode === 'reserve' ? isSlotAvailable(selectedTime, dateISO, now) : isEtaAvailable(eta, now.min);
+    if (!stillAvailable) {
+      refreshAvailability();
+      if (bookingMode === 'express') setBookingMode('reserve');
+      setSubmitError('Ese horario ya no está disponible. Revisa la fecha y la hora, y vuelve a enviar.');
+      return;
+    }
+
+    setSubmitting(true);
 
     const folio = `PIBE-${Math.floor(1000 + Math.random() * 9000)}`;
     const date_text = bookingMode === 'reserve' ? formatReadableDate(dateISO) : 'Hoy (Express)';
@@ -307,7 +384,7 @@ export default function HomePage() {
           <div className="md:col-span-5">
             <div className="rounded-2xl overflow-hidden border border-[#C5A059]/25 p-1.5 bg-[#1A1512] shadow-xl relative">
               <img
-                src="/img/dish_ribeye.jpeg"
+                src="/img/dish_ribeye.webp"
                 alt="Corte al carbón"
                 className="w-full h-60 sm:h-72 object-cover rounded-xl"
               />
@@ -547,8 +624,9 @@ export default function HomePage() {
                     </button>
                     <button
                       type="button"
+                      disabled={!expressAvailable}
                       onClick={() => setBookingMode('express')}
-                      className={`py-2.5 rounded-lg text-xs transition cursor-pointer ${
+                      className={`py-2.5 rounded-lg text-xs transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
                         bookingMode === 'express'
                           ? 'bg-[#1B4332] text-[#F6F1E8] font-semibold border border-[#C5A059]/40 shadow-sm'
                           : 'text-[#C2B9AC] hover:text-[#F6F1E8]'
@@ -574,7 +652,8 @@ export default function HomePage() {
                             onClick={() => {
                               if (opt === '10+') {
                                 setIsCustomGuests(true);
-                                setGuests((g) => (g < 10 ? 10 : g));
+                                setCustomGuests('10');
+                                setGuests(10);
                               } else {
                                 setIsCustomGuests(false);
                                 setGuests(parseInt(opt, 10));
@@ -594,10 +673,14 @@ export default function HomePage() {
                     {isCustomGuests && (
                       <input
                         type="number"
+                        required
                         min={10}
                         max={60}
-                        value={guests}
-                        onChange={(e) => setGuests(Math.max(10, parseInt(e.target.value || '10', 10)))}
+                        value={customGuests}
+                        onChange={(e) => {
+                          setCustomGuests(e.target.value);
+                          setGuests(parseInt(e.target.value, 10) || 0);
+                        }}
                         className="mt-2 w-full bg-[#0B0A09] border border-[#C5A059]/25 rounded-xl px-3 py-2.5 text-sm text-[#F6F1E8] focus:outline-none focus:border-[#C5A059]"
                       />
                     )}
@@ -614,8 +697,9 @@ export default function HomePage() {
                       <div className="grid grid-cols-2 gap-2">
                         <button
                           type="button"
+                          disabled={!todayHasSlots}
                           onClick={() => selectQuickDate('today')}
-                          className={`py-2.5 rounded-xl text-xs transition cursor-pointer border ${
+                          className={`py-2.5 rounded-xl text-xs transition cursor-pointer border disabled:opacity-35 disabled:cursor-not-allowed ${
                             dateISO === todayISO
                               ? 'bg-[#1B4332] text-[#F6F1E8] font-semibold border-[#C5A059]/45 shadow-sm'
                               : 'bg-[#0B0A09] text-[#C2B9AC] border-white/10 hover:border-[#C5A059]/30'
@@ -674,14 +758,15 @@ export default function HomePage() {
                             if (!cell) return <div key={`empty-${idx}`} />;
                             const isSelected = cell.iso === dateISO;
                             const isToday = cell.iso === todayISO;
+                            const isDisabled = cell.isPast || (isToday && !todayHasSlots);
                             return (
                               <button
                                 key={cell.iso}
                                 type="button"
-                                disabled={cell.isPast}
-                                onClick={() => setDateISO(cell.iso)}
+                                disabled={isDisabled}
+                                onClick={() => selectDate(cell.iso)}
                                 className={`h-9 rounded-lg text-xs transition flex items-center justify-center ${
-                                  cell.isPast
+                                  isDisabled
                                     ? 'text-[#C2B9AC]/20 cursor-not-allowed'
                                     : isSelected
                                       ? 'bg-[#1B4332] text-[#F6F1E8] font-bold border border-[#C5A059]/70 shadow-sm cursor-pointer'
@@ -707,8 +792,9 @@ export default function HomePage() {
                             <button
                               key={slot}
                               type="button"
+                              disabled={dateISO === todayISO && slotToMinutes(slot) <= nowMin}
                               onClick={() => setSelectedTime(slot)}
-                              className={`py-2.5 rounded-xl text-[11px] sm:text-xs transition cursor-pointer border ${
+                              className={`disabled:opacity-35 disabled:cursor-not-allowed py-2.5 rounded-xl text-[11px] sm:text-xs transition cursor-pointer border ${
                                 selectedTime === slot
                                   ? 'bg-[#1B4332] text-[#F6F1E8] font-semibold border-[#C5A059]/45 shadow-sm'
                                   : 'bg-[#0B0A09] text-[#C2B9AC] border-white/10 hover:border-[#C5A059]/30'
@@ -730,8 +816,9 @@ export default function HomePage() {
                           <button
                             key={opt}
                             type="button"
+                            disabled={!isEtaAvailable(opt, nowMin)}
                             onClick={() => setEta(opt)}
-                            className={`py-3 rounded-xl text-xs transition cursor-pointer border ${
+                            className={`disabled:opacity-35 disabled:cursor-not-allowed py-3 rounded-xl text-xs transition cursor-pointer border ${
                               eta === opt
                                 ? 'bg-[#1B4332] text-[#F6F1E8] font-semibold border-[#C5A059]/45 shadow-sm'
                                 : 'bg-[#0B0A09] text-[#C2B9AC] border-white/10 hover:border-[#C5A059]/30'
