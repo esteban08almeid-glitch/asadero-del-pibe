@@ -483,7 +483,9 @@ export default function HomePage() {
                     </h3>
                     <span className="font-serif text-sm sm:text-base font-bold text-[#E2C589] shrink-0">{item.price}</span>
                   </div>
-                  <p className="text-[#C2B9AC]/85 text-xs mt-1.5 leading-relaxed line-clamp-2">{item.desc}</p>
+                  {item.desc && (
+                    <p className="text-[#C2B9AC]/85 text-xs mt-1.5 leading-relaxed">{item.desc}</p>
+                  )}
                 </div>
               </div>
             ))}
